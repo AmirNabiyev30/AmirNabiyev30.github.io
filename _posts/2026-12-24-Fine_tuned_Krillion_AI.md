@@ -12,19 +12,19 @@ I experimented with fine-tuning Qwen3-1.7B to generate higher-scoring answers fo
 
 ## Introduction
 
-Krillion.io is a popular trivia game where you are given trivia questions and your goal is to score the most points where more points are given to rarer answers. I saw a post on LinkedIn that brought up the idea of fine-tuning a model to get better at Krillion. People have used intelligent frontier models before and have scored very highly compared to the average human, but can a smaller less intelligent model take us the same distance. This was also my first experience fine-tuning a model and so I thought why not have some fun and try to get better at an online trivia game.
+Krillion.io is a popular trivia game in which you answer trivia questions and try to score as many points as possible. Rarer answers are worth more points. I saw a LinkedIn post that suggested fine-tuning a model to perform better at Krillion. People have used powerful frontier models to score very highly compared with the average human, but can a smaller, less capable model achieve similar results? This was also my first experience fine-tuning a model, so I thought it would be fun to try improving at an online trivia game.
 
 ## Experiment
 
-The first part of any machine learning or AI experiment is our data. Thankfully people have been tracking questions and answer banks for problems spanning months. After some web search I was able to find a Github repository([here](https://github.com/Microhx/krillion-answers)) with over 2 millions rows of questions, answers, and their corresponding rarity that's associated with a score
+The first part of any machine learning or AI experiment is its data. Fortunately, people have been tracking questions and answer banks for months. After some searching, I found a [GitHub repository](https://github.com/Microhx/krillion-answers) containing more than two million rows of questions, answers, and corresponding rarity scores.
 
 ## Model
 
-The model we use is not entirely relevant as long we can reasonably train on it. Having access to Colab pro which gives me access to GPU's such as an L4 and T4. This lets me run some small Qwen3 models and train them in a reasonable amount of time. Specifically, I choose the Qwen3-1.7B model with it's support on HuggingFace.
+The specific model is not especially important as long as we can reasonably train it. Access to Colab Pro gives me GPUs such as an L4 and T4, allowing me to run small Qwen3 models and train them in a reasonable amount of time. Specifically, I chose the Qwen3-1.7B model because it is supported on Hugging Face.
 
 ## LoRA Finetuning
 
-In essence we want to change the models weights so that it gets better at krillion questions. Since we are compute bound we want to do this in an efficient way usually called PEFT(Parameter Efficient Fine-tuning). One of these methods is LoRA(Low Rank Adaptation). This method freezes the models original weight while attaching 2 low rank matrices to modules in the model layers that update that modules weights. Training these smaller matrices siginifcally reduces the number of trainable parameters but more importantly the memory usage
+In essence, we want to change the model's weights so that it performs better on Krillion questions. Because we are compute-bound, we need an efficient approach, commonly called PEFT (Parameter-Efficient Fine-Tuning). One such method is LoRA (Low-Rank Adaptation). LoRA freezes the model's original weights and attaches two low-rank matrices to modules in the model layers. These matrices update the weights of those modules. Training the smaller matrices significantly reduces the number of trainable parameters and, more importantly, memory usage.
 
 $$
 W' = W + BA
@@ -32,27 +32,29 @@ $$
 
 ### Supervised Fine Tuning
 
-With supervised fine-tuning the main goal is teach the model the structure of what we want our answers to actually look like. For example, when prompting the base model with a question, the model provides a verbose answers detailing why it choose that answer and why it thinks its rare. For Krillion, we only want the answer, we don't need the reasoning with it. This is the first step of our fine-tuning and remember that this is mostly structural, the model has no indication that rarer answers are better but more so learns to tend to the distribution of what it sees. The rarity feedback will be given during the RL loop. Initially I only trained on the answers and tried pushing the model to only stating the answer with a very simple system prompt. This didn't work that well as what started to happen was the model would include think tokens next to answers making exact answer matching tedious. I changed the system prompt to be more descriptive and enforced a pseudo structured output telling the model to put it's answer between answer tokens(Ex: \<answer\> Model's answer \<\answer\>). This was a lot easier to control and with a better system prompt the answers were a lot better in terms of formatting. Actually with the more detailed system prompt, SFT actually seemed unnecessary which prompted me to skip SFT entirely and go straight to reinforcement learning in a different experiment
+With supervised fine-tuning, the main goal is to teach the model the structure we want its answers to follow. For example, when prompted with a question, the base model provides verbose answers explaining why it chose a particular answer and why it considers that answer rare. For Krillion, we only want the answer; we do not need the reasoning. This first fine-tuning step is mostly structural: the model receives no indication that rarer answers are better and instead learns to approximate the distribution of answers in the training data. Rarity feedback is provided during the RL loop.
 
-With LoRA where you attach these matrices matter. This is another area for experimentation. In my experiment I only attached it to the attention matrices as that supposedly changes how the context is formed. Attaching it the MLP blocks can possibly interpreted as changing how the task is represented. Both sound reasonable for this task so it's another area of experimentation
+Initially, I trained only on the answers and tried to prompt the model to return only the answer. This did not work very well because the model began including thinking tokens alongside the answer, making exact answer matching tedious. I then made the system prompt more descriptive and enforced pseudo-structured output by instructing the model to place its answer between answer tokens (for example, `<answer>Model's answer</answer>`). This was much easier to control, and the better system prompt significantly improved answer formatting. With the more detailed system prompt, SFT appeared unnecessary, prompting me to skip SFT entirely and proceed directly to reinforcement learning in a separate experiment.
 
-With 2 million examples, even on L4 GPU it would takes hundreds of hours. So I took a subset of this data of the size 120k and trained on that with the loss starting near 1. This already signaled to me that the model doesn't need much help understanding the format. This makes sense as the model was already post-trained to correctly follow instructions. I more so did this section as an better guarantee that the model follows the structure and also just how to learn to fine-tune. Now that the model knows how to answer in a proper way, we can train it to understand that rarer answers are better
+Where you attach the LoRA matrices also matters, making this another area for experimentation. In my experiment, I attached them only to the attention matrices because this is thought to change how context is formed. Attaching them to the MLP blocks could be interpreted as changing how the task is represented. Both approaches seem reasonable for this task, so this remains an area for further experimentation.
+
+With two million examples, even on an L4 GPU, training would take hundreds of hours. Therefore, I took a 120K-example subset and trained on that data. The loss started near 1, suggesting that the model did not need much help learning the format. This makes sense because the model had already been post-trained to follow instructions. I mainly added this step to ensure that the model followed the structure and to practice setting up fine-tuning. Now that the model knows how to answer properly, we can train it to understand that rarer answers are better.
 
 ### RLVR
 
-This section can be considered reinforcement with verifiable rewards. Verifiable rewards are deterministic functions that calculate reward instead of relying on a model to estimate a reward. With this experiment, we have the given score for a valid question as the reward indication. We can reliably extract the answer from a model output and see if the model answer matches any of the answers from the dataset. If there are no matches we can provide no reward. A limitation with this experiment is that answers that could be valid still could be scored with 0 reward if the database doesn't track it. I used Group Relative Policy Optimization(GRPO) as the RL algorithm meaning the model generate multiple answers for one prompt. Then it would calculate the reward for each answer and then create advantages based on the relative differences between answers and use these advantages to update the policy. I sampled at a temperature of 0.7 and set the number of generations to 8 to allow to the model to see many differences.
+This section uses reinforcement learning with verifiable rewards (RLVR). Verifiable rewards are deterministic functions that calculate a reward instead of relying on another model to estimate one. In this experiment, we use the score associated with a valid answer as the reward signal. We can extract the answer from the model output and check whether it matches an answer in the dataset. If no match exists, we assign no reward. A limitation is that valid answers omitted from the database receive a score of zero. I used Group Relative Policy Optimization (GRPO) as the RL algorithm, meaning the model generates multiple answers for each prompt. It then calculates the reward for each answer, creates advantages based on the relative differences between answers, and uses those advantages to update the policy. I sampled at a temperature of 0.7 and generated eight answers per prompt so that the model could observe a variety of outcomes.
 
 ## Evaluation
 
-I evaluated on a test dataset going through every unique question, sampling and normalizing the models output and checking if the answer is one of the database answers. If it is, we count the score with the associated answer and track which answer rarity it was.
+I evaluated the model on a test dataset by iterating over every unique question, sampling and normalizing the model's output, and checking whether the answer matched one of the database answers. When it matched, I counted the associated score and recorded the answer's rarity category.
 
-The test dataset has 108 questions meaning if the model got one in a krillion every time it would score a 10800. At first I tried greedy decoding but it seemed that most likely token didn't change after the fine-tuning phases pushing me to sample at a non zero temperature. I sampled at a temperature of 0.7 which introduces randomness so I performed 16 runs on the same dataset to hopefully get a better estimate on model capability.
+The test dataset contains 108 questions, which means that earning a Krillion on every question would yield 10,800 points. I first tried greedy decoding, but it appeared that the most likely token did not change after fine-tuning, so I switched to sampling at a nonzero temperature. I sampled at a temperature of 0.7, which introduces randomness, and therefore performed 16 runs on the same dataset to obtain a better estimate of the model's capability.
 
 ## Results
 
 ### Trial 1
 
-In terms of training configs. I trained using 10,000 samples for GRPO on a L4 GPU and I did SFT with 120k samples.
+For the training configuration, I used 10,000 samples for GRPO on an L4 GPU and 120K samples for SFT.
 
 #### Average Performance (16 Evaluation Runs)
 
@@ -67,7 +69,7 @@ In terms of training configs. I trained using 10,000 samples for GRPO on a L4 GP
 | Miscellaneous       |      0.73 |  **0.87** |         0.80 |
 | Unmatched Answers   |     45.87 |     45.00 |        45.80 |
 
-Figure 1: Tracks the average performance over 16 runs of the test dataset.
+Figure 1: Average performance across 16 runs on the test dataset.
 
 ##### Average Score Improvement
 
@@ -77,7 +79,7 @@ Figure 1: Tracks the average performance over 16 runs of the test dataset.
 | GRPO vs. SFT  |           +18.00 |               +0.69% |
 | SFT vs. Base  |            -7.00 |               -0.27% |
 
-Figure 2: The average score differences and relative improvements using the formula
+Figure 2: Average score differences and relative improvements, calculated using the formula
 
 $$
 \frac{score_2-score_1}{score_1} * 100
@@ -96,7 +98,7 @@ $$
 | Miscellaneous       |      2 |      2 |          2 |
 | Unmatched Answers   |     41 |     39 |         39 |
 
-Figure 3: A table featuring the best performances in each category. It doesn't showcase the run corresponding to the best score but the best performance in each category.
+Figure 3: The best performance in each category. This does not show the run that achieved the highest total score, but rather the strongest result in each category.
 
 #### Performance Distribution(16 Evaluation Runs)
 
@@ -106,7 +108,7 @@ Figure 3: A table featuring the best performances in each category. It doesn't s
 | Probability of Score > 2,800 | 33.33% | 26.67% |     33.33% |
 | Probability of Score > 3,000 |     0% |     0% |  **6.67%** |
 
-Figure 4: Displays how many of the runs were high scoring
+Figure 4: Number of runs that achieved high scores.
 
 #### Key Observations
 
@@ -116,7 +118,7 @@ Figure 4: Displays how many of the runs were high scoring
 4. **GRPO had the highest 90th-percentile score**, suggesting stronger upper-end performance, although more evaluation runs are needed to establish consistency.
 5. The missed answers stayed consistent across models.
 
-I wasn't entirely satisfied with the modest performance improvement so I decided to run a couple more experiments based on a couple of things. First, since SFT degraded performance I wanted to try and train it with LoRA and GRPO right from the beginning as it seems GRPO recovered an improved some loss. Second, I wanted to try and train the model longer overnight to see if we can see some performance improvements. Finally, when we used SFT we showed a variety of answers focusing on showing unique prompts however I wanted to see if we could see performance gains if only showed it what deep cut, rare, and one in a krillion answers looked like.
+I was not entirely satisfied with the modest performance improvement, so I designed several additional experiments. First, because SFT degraded performance, I wanted to try training with LoRA and GRPO from the beginning to determine whether GRPO could recover the lost performance. Second, I wanted to train the model longer overnight and see whether additional training produced improvements. Finally, while using SFT, we had presented a variety of answers across many unique prompts. I wanted to test whether showing the model primarily Deep Cut, Rare, and Krillion answers would improve performance.
 
 ## Trial 2: Extended Evaluation
 
@@ -213,7 +215,7 @@ Figure 5: Upper-tail performance across the 16 runs. Each run represents 6.25 pe
 
 The strongest result so far is the combination of filtered SFT and GRPO. One possible explanation is that filtered SFT gives the model a more useful starting answer distribution for subsequent reward optimization. However, these results do not yet isolate the contribution of each training stage.
 
-The next experiment should compare **Filtered SFT alone** against **Filtered SFT + GRPO**. This would help determine whether the improvement comes primarily from the filtered supervised data or from the subsequent GRPO stage. In addition since, these runs had the best performance over a couple of runs, I want to try and really train these for longer and see how well they perform.
+The next experiment should compare **Filtered SFT alone** against **Filtered SFT + GRPO**. This would help determine whether the improvement comes primarily from the filtered supervised data or from the subsequent GRPO stage. In addition, since these configurations achieved the strongest performance across several runs, I want to train them for longer and see how well they perform.
 
 ### Final Trial
 
@@ -289,7 +291,7 @@ Figure 5: Comparison of upper-tail performance across 30 runs.
 
 1. **Filtered SFT + GRPO achieved the highest average score.** Its average score was 2,048.67, approximately 0.51% higher than the original base model.
 
-2. **Filtered SFT alone did not improve average performance.** Despite training on 250K rare-answer examples, it's average score was lower than the base model.
+2. **Filtered SFT alone did not improve average performance.** Despite training on 250K rare-answer examples, its average score was lower than that of the base model.
 
 3. **GRPO recovered the performance lost during SFT.** Adding GRPO increased the average score by 2.08% relative to Filtered SFT, bringing the resulting model slightly above the original base model.
 
