@@ -10,6 +10,8 @@ categories: Fine-Tuning
 
 I experimented with fine-tuning Qwen3-1.7B to generate higher-scoring answers for Krillion, a trivia game where rarer answers receive more points. I compared the base model, supervised fine-tuning (SFT), and reinforcement learning with GRPO. Across 16 stochastic evaluation runs, GRPO achieved a modest 0.93% improvement in average score over the base model, while its best individual run improved by 11.53% over the best base-model run.
 
+[Code](https://github.com/AmirNabiyev30/KrillAI)
+
 ## Introduction
 
 Krillion.io is a popular trivia game in which you answer trivia questions and try to score as many points as possible. Rarer answers are worth more points. I saw a LinkedIn post that suggested fine-tuning a model to perform better at Krillion. People have used powerful frontier models to score very highly compared with the average human, but can a smaller, less capable model achieve similar results? This was also my first experience fine-tuning a model, so I thought it would be fun to try improving at an online trivia game.
